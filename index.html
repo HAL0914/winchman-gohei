@@ -18,7 +18,7 @@ main{position:relative;width:min(100%,max(300px,calc(var(--vh)*96)));margin:0 au
 #pic{grid-area:pic;min-width:0;min-height:0;display:grid;place-items:center;overflow:hidden}#drums{grid-area:lev}#eng{grid-area:eng}#foot{grid-area:foot}
 #view{position:relative}canvas{width:100%;height:100%;display:block;border-radius:10px} /* #view の大きさは input.js の fit() が決める */
 @media (pointer:coarse) and (min-aspect-ratio:5/4) and (max-height:480px){main{width:auto;justify-content:center;align-content:center;column-gap:10px;row-gap:6px;padding:6px 8px;grid-template:"pic lev" minmax(0,1fr) "pic eng" auto "pic foot" auto/min(52vw,calc(((var(--vh)*100) - 12px)*1.1)) minmax(0,640px);--track:clamp(60px,calc((var(--vh)*100) - 152px),260px)}#drums{align-self:end}#drums,#eng,#foot,#tut{width:100%}}
-.ctl{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;font-size:calc(12px*var(--f))}
+.ctl>div{touch-action:none;cursor:pointer}.ctl{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;font-size:calc(12px*var(--f))}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:2px;background:#142833;border-radius:8px;padding:1px 2px 2px;line-height:1.25}#drums span{line-height:1.25}
 .track.cl .knob{background:#f2c200;border-color:#fff1a8}.track.br .knob{background:#d1302a;border-color:#ff9d95}
 button{font:inherit;color:inherit;border:0;border-radius:8px;background:#1c323f;cursor:pointer;padding:10px 4px;width:100%}
@@ -1041,11 +1041,29 @@ let ZOOM=1; // 窓が小さいときに、画面全体を縮める割合。fit()
 const ORDER=[1,0,2,3]; // 画面の並び：左・後・吊・右
 const box=document.getElementById("drums");
 ORDER.forEach(i=>{const n=NAMES[i];const e=document.createElement("div");e.innerHTML="<div class='pair'><div>"+n+"C<div class='track cl' role='switch' tabindex='0' aria-label='"+n+"のクラッチ'><div class='knob'></div></div></div><div>"+n+"B<div class='track br' role='slider' aria-label='"+n+"のブレーキ'><div class='knob'></div></div></div></div><span></span>";box.appendChild(e);
- const c=e.querySelector(".cl"),tr=e.querySelector(".br");c.addEventListener("pointerdown",()=>clutch(i,!S.d[i].clutch));
+ const c=e.querySelector(".cl"),tr=e.querySelector(".br"),hold=new Map(); // hold は、この欄を触っている指
  c.addEventListener("keydown",ev=>{if(ev.key==="Enter"){ev.preventDefault();clutch(i,!S.d[i].clutch)}});
- const move=ev=>{if(S.over)return;const r=tr.getBoundingClientRect();let p=Math.max(0,Math.min(1,((ev.clientY-r.top)/ZOOM-11)/(r.height/ZOOM-22)));S.d[i].brake=p>0.93?1:p<0.07?0:p;};
- tr.addEventListener("pointerdown",ev=>{tr.setPointerCapture(ev.pointerId);move(ev)});
- tr.addEventListener("pointermove",ev=>{if(tr.hasPointerCapture(ev.pointerId))move(ev)});});
+ // 端の近くは、締めきる・離しきるにそろえる。端から戻すときは、指を離すときのぶれ（数ピクセル）だけ無視して、すぐ動かす
+ // つまみの動く幅は、欄の高さからつまみの高さ（22）を引いた分
+ const span=()=>tr.getBoundingClientRect().height/ZOOM-22,put=(f,p,way)=>{f.p=Math.max(0,Math.min(1,p));const m=Math.max(0.04,5/span());S.d[i].brake=f.p>(way>0?0.93:1-m)?1:f.p<(way<0?0.07:m)?0:f.p;};
+ // 欄のどこを触っても、左半分ならクラッチ、右半分ならブレーキ。名前や下の文字の所を触っても効く
+ e.addEventListener("pointerdown",ev=>{
+  if(ev.button>0)return;const r=e.getBoundingClientRect(),y=ev.clientY/ZOOM,f={y,from:y,brake:ev.clientX>r.left+r.width/2};hold.set(ev.pointerId,f);
+  try{e.setPointerCapture(ev.pointerId);}catch(x){}
+  if(!f.brake)return clutch(i,!S.d[i].clutch);
+  if(S.over)return;
+  // つまみの近くを触ったら、そこから指の動いた分だけ動く。離れた所を触ったら、つまみがそこへ来る
+  const p=(y-tr.getBoundingClientRect().top/ZOOM-11)/span(),b=S.d[i].brake;f.p=b;if(Math.abs(p-b)*span()>26)put(f,p,p-b);
+ });
+ e.addEventListener("pointermove",ev=>{
+  const f=hold.get(ev.pointerId);if(!f||S.over)return;const y=ev.clientY/ZOOM,d=y-f.y;
+  if(f.brake){f.y=y;if(d)put(f,f.p+d/span(),d);return;}
+  // クラッチも、引いた方へ付いてくる
+  if(Math.abs(y-f.from)>14){const on=y>f.from;f.from=y;if(S.d[i].clutch!==on)clutch(i,on);}
+ });
+ for(const k of ["pointerup","pointercancel","lostpointercapture"])e.addEventListener(k,ev=>hold.delete(ev.pointerId));
+ // 指の動きを、画面の送りなどに取られないようにする
+ for(const k of ["touchstart","touchmove"])e.addEventListener(k,ev=>{if(ev.cancelable)ev.preventDefault();},{passive:false});});
 const rpm=document.getElementById("rpm");rpm.min=CFG.engine.min;rpm.max=CFG.engine.max;rpm.oninput=()=>S.rpm=+rpm.value;
 // 別の指をレバーに置いたままだと click は来ないので、押した瞬間に止める
 const stopAll=()=>{if(!S.over)allStop()};
